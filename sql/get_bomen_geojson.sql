@@ -23,7 +23,8 @@ SELECT json_build_object(
                     'boomnaam',                 b.boomnaam,
                     'soort_group',              b.soort_group,
                     'exclude_from_group_stats', b.exclude_from_group_stats,
-                    'soilmoisture',             b.soilmoisture
+                    'soilmoisture',             b.soilmoisture,
+                    'soilmoisture_html',        b.soilmoisture_html
                 )
             )
         ),
