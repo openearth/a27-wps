@@ -18,8 +18,6 @@ os.environ["PATH"] = (
 print("Python environment:", env)
 print("DLL directory:", dll_path)
 
-
-#%%
 import pandas as pd
 import configparser
 import re
@@ -37,15 +35,26 @@ def create_db_engine(config_path: Path):
     return create_engine(
         f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{database}"
     )
-# %%
 
-df = pd.read_excel(r"C:\projecten\groundwater\a27\A27 _bromen_Amelisweerd.xlsx", sheet_name='compleet', skiprows = 2)
+df = pd.read_excel(r"C:\projecten\groundwater\a27\A27 - Bomenconditie Amelisweerdv2.xlsx", sheet_name='Compleet tm 2025-ongesorteerd', skiprows = 2)
 config = r'C:\projecten\RWS\a27-wps\configuration.txt'
 
 engine = create_db_engine(Path(config))
 
-cols = ['Boomcode \nin shape', 'Boom\nsoort', 'Boom-nummer',
-       'Boom-\ncode','Conditiebeeld op\n26 april 2019',
+with engine.begin() as conn:
+    conn.execute(text('''
+        CREATE TABLE IF NOT EXISTS gws.boom_meting (
+            boom_id bigint NOT NULL,
+            datumtijd timestamp NOT NULL,
+            conditie_text text,
+            waarneming text,
+            PRIMARY KEY (boom_id, datumtijd)
+        )
+    '''))
+
+#%%
+
+cols = ['Boomcode \nin shape', 'Boom\nsoort', 'Boom-nummer','Conditiebeeld op\n26 april 2019',
        'Waarnemingen 26 april 2019', 'Conditiebeeld op\n7 mei 2019',
        'Waarnemingen 7 mei 2019', 'Conditiebeeld op \n24 mei 2019 ',
        'Waarnemingen 24 mei 2019', 'Conditiebeeld op \n8 augustus 2019',
@@ -74,8 +83,11 @@ cols = ['Boomcode \nin shape', 'Boom\nsoort', 'Boom-nummer',
        'Waarnemingen 23 oktober 2024', 'Conditiebeeld 25 juli 2025',
        'Waarnemingen 25 juli 2025', 'Conditiebeeld  26 september 2025',
        'Waarnemingen 26 september 2025', 'Conditiebeeld  24 oktober 2025',
-       'Waarnemingen 24 oktober 2025']
-
+       'Waarnemingen 24 oktober 2025', 'Conditiebeeld  28 mei 2026',
+       'Waarnemingen 28 mei 2026', 'Conditiebeeld 31 juli 2026',
+       'Waarnemingen 31 juli 2026', 'Conditiebeeld 30 augustus 2026',
+       'Waarnemingen30 augustus 2026', 'Conditiebeeld  13 oktober 2026',
+       'Waarnemingen 13 oktober 2026']
 
 df = df[cols]
 
@@ -89,7 +101,7 @@ def rename_measurement_columns(df):
 
     def rename(column):
         match = re.fullmatch(
-            r'\s*(waarnamingen?|waarnemingen?|conditiebeeld)\s+'
+            r'\s*(waarnamingen?|waarnemingen?|conditiebeeld)\s*'
             r'(?:op\s+)?(\d{1,2})\s+([a-z]+|\d{1,2})\s+(\d{4}|\d{2})\s*',
             column, flags=re.IGNORECASE,
         )
@@ -106,9 +118,9 @@ def rename_measurement_columns(df):
 
 
 df = rename_measurement_columns(df)
-bomen = df['Boom-\ncode'].dropna().to_list()
+bomen = df['Boomcode \nin shape'].dropna().to_list()
 for boom in bomen:
-    df_boom = df[df['Boom-\ncode'] == boom].copy()
+    df_boom = df[df['Boomcode \nin shape'] == boom].copy()
 
     measurement_columns = [
         column for column in df_boom.columns
@@ -133,31 +145,17 @@ for boom in bomen:
         lambda kind: 'conditie' if kind == 'description' else 'waarneming'
     )
 
-    df_boom = (
-        df_boom.pivot_table(
-            index=id_columns + ['datumtijd'],
-            columns='kolom',
-            values='waarde',
-            aggfunc='first',
-        )
-        .reset_index()
-    )
+    df_boom = (df_boom
+               .drop_duplicates(subset=id_columns + ['datumtijd', 'kolom'], keep='last')
+               .pivot(index=id_columns + ['datumtijd'], columns = 'kolom', values='waarde',)
+               .reset_index()
+               )
 
-    waarnemingen = df_boom.dropna(subset=['datumtijd', 'conditie', 'waarneming'])
+    waarnemingen = df_boom.copy()
+    print(waarnemingen)
+    print(boom)
+    
     with engine.begin() as conn:
-        conn.execute(
-            text("""
-                create table if not exists gws.boom_meting_nieuw (
-                    boom_id int not null,
-                    datumtijd timestamp not null,
-                    conditie text,
-                    waarneming text,
-                    primary key (boom_id, datumtijd)
-                )
-            """)
-        )
-
-
         boom_id = conn.execute(
             text('SELECT boom_id FROM gws.boom WHERE boomnaam = :boomnaam'),
             {'boomnaam': boom},
@@ -168,17 +166,17 @@ for boom in bomen:
                 {
                     'boom_id': boom_id,
                     'datumtijd': row.datumtijd,
-                    'conditie': row.conditie,
+                    'conditie_text': row.conditie,
                     'waarneming': row.waarneming,
                 }
                 for row in waarnemingen.itertuples(index=False)
             ]
             conn.execute(
                 text('''
-                    INSERT INTO gws.boom_meting_nieuw (boom_id, datumtijd, conditie, waarneming)
-                    VALUES (:boom_id, :datumtijd, :conditie, :waarneming)
+                    INSERT INTO gws.boom_meting (boom_id, datumtijd, conditie_text, waarneming)
+                    VALUES (:boom_id, :datumtijd, :conditie_text, :waarneming)
                     ON CONFLICT (boom_id, datumtijd)
-                    DO UPDATE SET conditie = EXCLUDED.conditie,
+                    DO UPDATE SET conditie_text = EXCLUDED.conditie_text,
                                   waarneming = EXCLUDED.waarneming
                 '''),
                 records,

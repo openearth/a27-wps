@@ -34,12 +34,13 @@ tree_rows AS (
             json_build_object(
                 'date',         m.datumtijd,
                 'health_value', m.conditie_score,
-                'health_label', m.conditie_text
+                'health_label', m.conditie_text,
+                'observation', m.waarneming
             )
             ORDER BY m.datumtijd
         ) AS timeseries
     FROM requested_trees b
-    JOIN gws.boom_meting m ON m.boom_id = b.boom_id
+    JOIN gws.boom_meting_nieuw m ON m.boom_id = b.boom_id
     GROUP BY b.boomcode, b.boomnaam, b.soort_group
 ),
 group_average_points AS (
@@ -48,7 +49,7 @@ group_average_points AS (
         m.datumtijd,
         ROUND(AVG(m.conditie_score)::numeric, 2) AS health_value
     FROM gws.boom b
-    JOIN gws.boom_meting m ON m.boom_id = b.boom_id
+    JOIN gws.boom_meting_nieuw m ON m.boom_id = b.boom_id
     WHERE b.soort_group IN (SELECT soort_group FROM requested_groups)
       AND b.exclude_from_group_stats = false
       AND m.conditie_score IS NOT NULL
